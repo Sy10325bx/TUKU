@@ -1,7 +1,7 @@
 /* 涂库网页版 · 数据层（SQLite WASM + IndexedDB） */
 'use strict';
 
-const APP_VERSION = '0.1.1';
+const APP_VERSION = '0.2.0';
 const FACE_TAGS = ['左上', '正上', '右上', '左正', '正面', '右正', '左下', '正下', '右下'];
 const FACTORY_CATEGORIES = [
   ['参考方向', 1, ['人体', '光影', '色彩', '氛围', '构成', '材质', '脸部']],
@@ -441,6 +441,76 @@ function setImageTags(imageId, names) {
     if (id) ids.add(id);
   }
   for (const id of ids) runSql('INSERT OR IGNORE INTO image_tags (image_id, tag_id) VALUES (?, ?)', [imageId, id]);
+}
+
+/* ---------- 图库标识与画布包元数据 ---------- */
+function getLibraryId() {
+  const row = qGet("SELECT value FROM meta WHERE key = 'library_id'");
+  if (row && row.value) return String(row.value);
+  let id = '';
+  try {
+    if (globalThis.crypto && typeof globalThis.crypto.randomUUID === 'function') id = globalThis.crypto.randomUUID();
+  } catch (e) { /* ignore */ }
+  if (!id) id = 'lib-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+  runSql("INSERT OR REPLACE INTO meta (key, value) VALUES ('library_id', ?)", [id]);
+  persistDB();
+  return id;
+}
+function collectLibraryMeta({ filenames = [], ids = [], allIds = false } = {}) {
+  const names = [...new Set((Array.isArray(filenames) ? filenames : []).filter((x) => typeof x === 'string' && x))];
+  const idNums = [...new Set((Array.isArray(ids) ? ids : []).map((n) => Number(n)).filter((n) => Number.isFinite(n)))];
+  const rowMap = new Map();
+  for (const name of names) {
+    const r = qGet('SELECT id, filename, width, height, description, favorite FROM images WHERE filename = ?', [name]);
+    if (r) rowMap.set(r.id, r);
+  }
+  for (const id of idNums) {
+    const r = qGet('SELECT id, filename, width, height, description, favorite FROM images WHERE id = ?', [id]);
+    if (r) rowMap.set(r.id, r);
+  }
+  const tagMap = new Map();
+  const tagIds = [...rowMap.keys()];
+  if (tagIds.length) {
+    const ph = tagIds.map(() => '?').join(',');
+    const tagRows = qAll(
+      `SELECT it.image_id AS imageId, t.name AS name FROM image_tags it
+       JOIN tags t ON t.id = it.tag_id
+       WHERE it.image_id IN (${ph}) AND (t.is_system = 1 OR IFNULL(t.is_draft, 0) = 0)
+       ORDER BY t.name`,
+      tagIds
+    );
+    for (const tr of tagRows) {
+      if (!tagMap.has(tr.imageId)) tagMap.set(tr.imageId, []);
+      tagMap.get(tr.imageId).push(String(tr.name));
+    }
+  }
+  const rows = [...rowMap.values()].map((r) => ({
+    id: r.id,
+    filename: r.filename,
+    width: Number(r.width) || 0,
+    height: Number(r.height) || 0,
+    description: r.description == null ? '' : String(r.description),
+    favorite: !!r.favorite,
+    tags: tagMap.get(r.id) || [],
+  }));
+  let all = [];
+  if (allIds) {
+    all = qAll('SELECT id, filename FROM images ORDER BY id').map((r) => ({ id: r.id, filename: r.filename }));
+  }
+  return { libraryId: getLibraryId(), rows, allIds: all };
+}
+function applyImageMeta(imageId, meta) {
+  if (!imageId || !meta || typeof meta !== 'object') return;
+  const description = typeof meta.description === 'string' ? meta.description : '';
+  const favorite = meta.favorite ? 1 : 0;
+  runSql('UPDATE images SET description = ?, favorite = ? WHERE id = ?', [description, favorite, imageId]);
+  const tags = Array.isArray(meta.tags)
+    ? meta.tags.filter((t) => typeof t === 'string' && t.trim())
+    : [];
+  for (const tag of tags) {
+    const tid = ensureTag(tag);
+    if (tid) runSql('INSERT OR IGNORE INTO image_tags (image_id, tag_id) VALUES (?, ?)', [imageId, tid]);
+  }
 }
 function addTagNamesToImages(imageIds, names) {
   const tagIds = [];

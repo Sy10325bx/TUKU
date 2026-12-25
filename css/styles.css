@@ -170,6 +170,12 @@ a { color: var(--accent); }
   background: rgba(0,0,0,.5); color: #ffd166; font-size: 16px; line-height: 1;
   padding: 3px 6px; opacity: .9;
 }
+.card-add {
+  position: absolute; top: 36px; right: 6px; border: 0; border-radius: 4px;
+  background: rgba(0,0,0,.5); color: #fff; font-size: 16px; line-height: 1;
+  padding: 3px 6px; opacity: .9; font-weight: 600;
+}
+.card-add:hover { background: var(--accent-dim); }
 .card-actions {
   position: absolute; left: 0; right: 0; bottom: 0; display: flex; justify-content: flex-end; gap: 4px;
   padding: 6px; background: linear-gradient(transparent, rgba(0,0,0,.75));

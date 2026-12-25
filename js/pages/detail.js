@@ -28,6 +28,7 @@ async function openDetail(rec, onChange) {
         <div class="field"><div class="label">描述</div><div class="desc">${rec.description ? safeHtmlText(rec.description) : '—'}</div></div>
         <div class="info-actions">
           <button class="btn small" id="det-star">${rec.favorite ? '取消星标' : '星标'}</button>
+          <button class="btn small" id="det-canvas" title="添加到参考画布">加入参考画布</button>
           <button class="btn small" id="det-download">下载原图</button>
           <button class="btn small" id="det-edit">编辑信息</button>
           <button class="btn small danger" id="det-delete">删除</button>
@@ -91,6 +92,7 @@ async function openDetail(rec, onChange) {
     if (onChange) onChange();
   });
   $('#det-download', m.bodyEl).addEventListener('click', () => downloadImage(rec));
+  $('#det-canvas', m.bodyEl).addEventListener('click', () => tukuOpenCanvasTab([rec.filename]));
   $('#det-edit', m.bodyEl).addEventListener('click', () => {
     m.close();
     openEdit(rec, onChange || reloadGallery);

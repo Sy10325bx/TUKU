@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#1a1a1a">
+  <title>涂库·参考画布</title>
+  <link rel="icon" href="icons/favicon.ico?v=28&i=2" sizes="any">
+  <link rel="icon" type="image/png" sizes="16x16" href="icons/favicon-16x16.png?v=28&i=2">
+  <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32x32.png?v=28&i=2">
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png?v=28&i=2">
+  <link rel="icon" type="image/png" sizes="512x512" href="icons/icon-512.png?v=28&i=2">
+  <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png?v=28&i=2">
+  <link rel="stylesheet" href="css/styles.css?v=28">
+  <link rel="stylesheet" href="css/canvas.css?v=28">
+</head>
+<body>
+  <header class="toolbar canvas-toolbar">
+    <div class="brand">
+      <div class="brand-title">涂库</div>
+      <div class="brand-sub">参考画布</div>
+    </div>
+    <div class="toolbar-actions canvas-actions">
+      <button id="btn-canvas-menu" class="tb-btn canvas-switcher" type="button" title="切换画布" aria-haspopup="menu" aria-expanded="false">
+        <span id="canvas-current-name" class="canvas-switcher-name">画布1</span>
+        <span class="canvas-switcher-caret" aria-hidden="true">▾</span>
+      </button>
+      <button id="btn-add" class="tb-btn">添加图片</button>
+      <button id="btn-fit" class="tb-btn">全览</button>
+      <button id="btn-more-menu" class="tb-btn icon-btn" type="button" title="更多" aria-label="更多" aria-haspopup="menu" aria-expanded="false">…</button>
+    </div>
+  </header>
+
+  <main class="canvas-stage">
+    <div id="stage"></div>
+    <div id="canvas-empty" class="canvas-empty">还没有参考图，点「添加图片」从图库选择</div>
+    <div class="canvas-hint">拖动空白处平移 · 双指或滚轮缩放 · 选中图片后可缩放旋转 · Ctrl+Z 撤销 · Ctrl+Shift+Z / Ctrl+Y 重做</div>
+    <div id="selbar" class="canvas-selbar hidden">
+      <button id="btn-top" class="btn small">置顶</button>
+      <button id="btn-up" class="btn small">上移</button>
+      <button id="btn-down" class="btn small">下移</button>
+      <button id="btn-copy" class="btn small">复制</button>
+      <button id="btn-crop" class="btn small">裁剪</button>
+      <button id="btn-del" class="btn small danger">删除</button>
+    </div>
+    <div id="cropbar" class="canvas-selbar cropbar hidden">
+      <button id="crop-cancel" class="btn small">取消</button>
+      <button id="crop-apply" class="btn small primary">完成</button>
+    </div>
+  </main>
+
+  <div id="picker-backdrop" class="modal-backdrop hidden">
+    <div class="modal wide canvas-picker" role="dialog" aria-modal="true" aria-label="添加图片">
+      <div class="modal-head">
+        <h3>添加图片</h3>
+        <button id="picker-close" class="modal-x" type="button" aria-label="关闭">×</button>
+      </div>
+      <div class="canvas-tabs" role="tablist" aria-label="添加图片方式">
+        <button id="tab-library" class="canvas-tab active" type="button" role="tab"
+          aria-selected="true" aria-controls="panel-library" data-tab="library">从图库添加</button>
+        <button id="tab-local" class="canvas-tab" type="button" role="tab"
+          aria-selected="false" aria-controls="panel-local" data-tab="local">添加本地图片</button>
+      </div>
+      <div class="modal-body">
+        <section id="panel-library" class="canvas-panel" role="tabpanel" aria-labelledby="tab-library">
+          <div id="search-root" class="canvas-search-root"><div class="muted">正在准备找图…</div></div>
+        </section>
+        <section id="panel-local" class="canvas-panel hidden" role="tabpanel" aria-labelledby="tab-local">
+          <div class="import-layout">
+            <div class="import-preview-col">
+              <div class="import-preview">
+                <img id="local-preview-img" alt="">
+                <span id="local-preview-empty" class="muted">未选择图片</span>
+              </div>
+              <div id="local-count" class="muted">未选择图片</div>
+              <div class="row gap">
+                <button id="local-prev" class="btn small" type="button" disabled>上一张</button>
+                <button id="local-next" class="btn small" type="button" disabled>下一张</button>
+                <button id="local-remove" class="btn small danger" type="button" disabled>删除本张</button>
+              </div>
+            </div>
+            <div class="import-form-col">
+              <div class="field">
+                <label>选择文件</label>
+                <div class="row gap">
+                  <button id="local-pick" class="btn" type="button">添加文件</button>
+                  <input id="local-file" type="file" accept=".jpg,.jpeg,.png,.webp,.bmp,.gif,image/*" multiple hidden>
+                </div>
+              </div>
+              <div class="field">
+                <label>添加到</label>
+                <div class="canvas-mode-list">
+                  <label class="canvas-mode"><input type="radio" name="local-mode" value="local" checked> 临时图片 <span class="muted">只保存在画布里</span></label>
+                  <label class="canvas-mode"><input type="radio" name="local-mode" value="library"> 导入图库 <span class="muted">加入图库「未分类」</span></label>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+      <div class="modal-actions">
+        <button id="picker-cancel" class="btn" type="button">取消</button>
+        <button id="picker-ok" class="btn primary" type="button" disabled>添加</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="modal-root"></div>
+  <div id="toast-root"></div>
+  <div id="ctxmenu" class="canvas-context-menu hidden" role="menu" aria-label="图片操作">
+    <button type="button" class="canvas-ctx-item" role="menuitem" data-ctx="top">置顶</button>
+    <button type="button" class="canvas-ctx-item" role="menuitem" data-ctx="up">上移</button>
+    <button type="button" class="canvas-ctx-item" role="menuitem" data-ctx="down">下移</button>
+    <button type="button" class="canvas-ctx-item" role="menuitem" data-ctx="copy">复制</button>
+    <button type="button" class="canvas-ctx-item" role="menuitem" data-ctx="crop">裁剪</button>
+    <button type="button" class="canvas-ctx-item danger" role="menuitem" data-ctx="delete">删除</button>
+  </div>
+  <div id="more-menu" class="more-menu hidden" role="menu" aria-label="更多">
+    <button id="more-import" class="more-menu-item" type="button" role="menuitem">导入画布…</button>
+    <button id="more-export" class="more-menu-item" type="button" role="menuitem">导出画布…</button>
+  </div>
+  <div id="canvas-menu" class="canvas-menu hidden" role="menu" aria-label="全部画布">
+    <div class="canvas-menu-head">
+      <span class="canvas-menu-title">全部画布</span>
+      <button id="canvas-new-btn" class="canvas-new-btn" type="button" title="新建画布" aria-label="新建画布">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+        <span>新建画布</span>
+      </button>
+    </div>
+    <div class="canvas-menu-sep"></div>
+    <div id="canvas-menu-list" class="canvas-menu-list"></div>
+  </div>
+  <div id="export-backdrop" class="modal-backdrop hidden">
+    <div class="modal canvas-export-modal" role="dialog" aria-modal="true" aria-label="导出画布">
+      <div class="modal-head">
+        <h3>导出画布</h3>
+        <button id="export-close" class="modal-x" type="button" aria-label="关闭">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="field">
+          <label class="label">导出方式</label>
+          <label class="canvas-mode"><input type="radio" name="export-mode" value="all" checked> 完整包 <span class="muted">包含图库原图和临时图片</span></label>
+          <label class="canvas-mode"><input type="radio" name="export-mode" value="temp"> 轻量包 <span class="muted">只包含临时图片，图库图片按文件名引用</span></label>
+        </div>
+        <div id="export-hint" class="muted canvas-export-hint"></div>
+      </div>
+      <div class="modal-actions">
+        <button id="export-cancel" class="btn" type="button">取消</button>
+        <button id="export-ok" class="btn primary" type="button">导出 .tkz</button>
+      </div>
+    </div>
+  </div>
+  <input id="import-canvas-file" type="file" accept=".tkz,application/zip,application/octet-stream" hidden>
+
+  <script src="js/canvas_link.js?v=28"></script>
+  <script src="vendor/konva.min.js"></script>
+  <script src="js/pages/canvas.js?v=28"></script>
+</body>
+</html>

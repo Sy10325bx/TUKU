@@ -391,6 +391,7 @@ function createGrid(container, records, opts = {}) {
         <img class="thumb" data-file="${escAttr(rec.filename)}" data-fit="${isMasonry ? '1' : '0'}" alt="">
         ${selection ? `<span class="sel-box" title="选择">${selected ? '☑' : '☐'}</span>` : `
           <button class="card-star" data-act="star" title="${rec.favorite ? '取消星标' : '星标'}">${rec.favorite ? '★' : '☆'}</button>
+          <button class="card-add" data-act="canvas" title="添加到参考画布" aria-label="添加到参考画布">＋</button>
           <div class="card-actions">
             <button data-act="download" title="下载原图">下载</button>
             <button data-act="edit" title="编辑信息">编辑</button>
@@ -426,6 +427,8 @@ function createGrid(container, records, opts = {}) {
           btn.textContent = next ? '★' : '☆';
           btn.title = next ? '取消星标' : '星标';
           if (opts.refresh) opts.refresh();
+        } else if (act === 'canvas') {
+          tukuOpenCanvasTab([rec.filename]);
         } else if (act === 'download') {
           downloadImage(rec);
         } else if (act === 'edit') {

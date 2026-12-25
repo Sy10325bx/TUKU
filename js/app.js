@@ -7,6 +7,7 @@ function bindEvents() {
   on('#btn-menu', 'click', () => document.body.classList.toggle('sidebar-open'));
   on('#sidebar-backdrop', 'click', closeMobileSidebar);
   on('#btn-import', 'click', openImportModal);
+  on('#btn-canvas', 'click', () => tukuOpenCanvasTab());
   on('#btn-search', 'click', () => openSearch());
   on('#top-search', 'submit', (e) => {
     e.preventDefault();
@@ -70,6 +71,98 @@ function bindEvents() {
   });
 }
 
+function bindCanvasBridge() {
+  if (!('BroadcastChannel' in window)) return;
+  let ch;
+  try { ch = new BroadcastChannel('tuku-canvas-bridge'); }
+  catch (e) { return; }
+  let queue = Promise.resolve();
+  function claim(key) {
+    try {
+      if (localStorage.getItem(key)) return false;
+      localStorage.setItem(key, '1');
+      return true;
+    } catch (e) { return true; }
+  }
+  function release(key) {
+    try { localStorage.removeItem(key); } catch (e) { /* ignore */ }
+  }
+  ch.addEventListener('message', (ev) => {
+    const msg = ev.data;
+    if (!msg || typeof msg !== 'object') return;
+
+    if (msg.type === 'tuku-library-meta') {
+      const claimKey = `tuku-canvas-meta-claim-${msg.id}`;
+      if (!claim(claimKey)) return;
+      try { ch.postMessage({ type: 'tuku-library-meta-ack', id: msg.id }); } catch (e) { /* ignore */ }
+      queue = queue.then(async () => {
+        try {
+          const result = collectLibraryMeta({
+            filenames: Array.isArray(msg.filenames) ? msg.filenames : [],
+            ids: Array.isArray(msg.ids) ? msg.ids : [],
+            allIds: !!msg.allIds,
+          });
+          try { ch.postMessage({ type: 'tuku-library-meta-result', id: msg.id, ...result }); } catch (e) { /* ignore */ }
+        } catch (e) {
+          try {
+            ch.postMessage({
+              type: 'tuku-library-meta-result', id: msg.id,
+              error: e && e.message ? e.message : String(e),
+            });
+          } catch (e2) { /* ignore */ }
+        } finally {
+          release(claimKey);
+        }
+      });
+      return;
+    }
+
+    if (msg.type !== 'tuku-import-local' || !Array.isArray(msg.files)) return;
+    const claimKey = `tuku-canvas-import-claim-${msg.id}`;
+    if (!claim(claimKey)) return;
+    try { ch.postMessage({ type: 'tuku-import-local-ack', id: msg.id }); } catch (e) { /* ignore */ }
+    queue = queue.then(async () => {
+      const results = [];
+      for (const f of msg.files) {
+        let fn = null;
+        try {
+          const blob = f && f.blob;
+          if (!(blob instanceof Blob)) throw new Error('文件数据无效');
+          const size = await imageSize(blob);
+          const preferred = f && f.preferredName ? String(f.preferredName) : '';
+          if (preferred) {
+            if (await filenameInUse(preferred)) {
+              results.push({ ok: true, filename: preferred });
+              continue;
+            }
+            fn = preferred;
+          } else {
+            fn = await allocateFilename((f && f.name) || 'image', new Date());
+          }
+          await idbPut('images', fn, blob);
+          runSql('BEGIN');
+          runSql('INSERT INTO images (filename, width, height, description, favorite) VALUES (?, ?, ?, ?, 0)', [fn, size.width, size.height, '']);
+          if (f && f.meta) applyImageMeta(lastId(), f.meta);
+          runSql('COMMIT');
+          persistDB();
+          results.push({ ok: true, filename: fn });
+        } catch (e) {
+          try { runSql('ROLLBACK'); } catch (e2) { /* ignore */ }
+          if (fn) { try { await idbDel('images', fn); } catch (e3) { /* ignore */ } }
+          results.push({ ok: false, error: e && e.message ? e.message : String(e) });
+        }
+      }
+      try { await flushDB(); } catch (e) { /* ignore */ }
+      try { reloadGallery(); } catch (e) { /* ignore */ }
+      try { refreshTagOptions(); } catch (e) { /* ignore */ }
+      try { renderSidebar(); } catch (e) { /* ignore */ }
+      try { renderModeBar(); } catch (e) { /* ignore */ }
+      try { ch.postMessage({ type: 'tuku-import-local-result', id: msg.id, results }); } catch (e) { /* ignore */ }
+      release(claimKey);
+    });
+  });
+}
+
 async function boot() {
   try {
     if (!window.indexedDB) throw new Error('当前浏览器不支持 IndexedDB，无法保存图库。');
@@ -85,6 +178,7 @@ async function boot() {
     renderModeBar();
     renderBatchBar();
     reloadGallery();
+    bindCanvasBridge();
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
       const hadController = !!navigator.serviceWorker.controller;
