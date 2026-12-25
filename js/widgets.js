@@ -80,9 +80,12 @@ function refreshTagOptions() {
   if (!dl) return;
   dl.innerHTML = listUsableTagNames().map((n) => `<option value="${escAttr(n)}"></option>`).join('');
 }
-function attachSuggest(input, onPick) {
-  if (!input) return;
+function attachSuggest(input, onPick, opts = {}) {
+  if (!input) return { hide() {} };
+  const includeDraft = !!opts.includeDraft;
+  const includeSystem = !!opts.includeSystem;
   let listEl = null;
+  let groups = [];
   let options = [];
   let active = -1;
   const isOpen = () => !!(listEl && listEl.classList.contains('open'));
@@ -125,10 +128,47 @@ function attachSuggest(input, onPick) {
     }
     schedulePosition();
   };
+  const scrollActiveIntoView = () => {
+    if (!isOpen()) return;
+    const item = listEl.querySelector('.suggest-item.active');
+    if (!item) return;
+    const listRect = listEl.getBoundingClientRect();
+    const itemRect = item.getBoundingClientRect();
+    if (itemRect.top < listRect.top + 4) listEl.scrollTop += itemRect.top - listRect.top - 4;
+    else if (itemRect.bottom > listRect.bottom - 4) listEl.scrollTop += itemRect.bottom - listRect.bottom + 4;
+  };
+  const setActive = (next) => {
+    if (!options.length) { active = -1; return; }
+    active = ((next % options.length) + options.length) % options.length;
+    if (!listEl) return;
+    $$('.suggest-item', listEl).forEach((el, i) => el.classList.toggle('active', i === active));
+    scrollActiveIntoView();
+  };
   const render = (query) => {
     const q = String(query || '').trim().toLowerCase();
-    const all = listUsableTagNames();
-    options = (q ? all.filter((n) => n.toLowerCase().includes(q)) : all).slice(0, 12);
+    const allGroups = listSuggestTagGroups({ includeDraft, includeSystem });
+    groups = [];
+    for (const g of allGroups) {
+      let tags = g.tags.slice();
+      if (q) {
+        tags = tags.filter((n) => n.toLowerCase().includes(q));
+        tags = tags
+          .map((name, index) => ({ name, index, exact: name.toLowerCase() === q }))
+          .sort((a, b) => (Number(b.exact) - Number(a.exact)) || (a.index - b.index))
+          .map((x) => x.name);
+      }
+      const seen = new Set();
+      tags = tags.filter((name) => {
+        const key = name.toLowerCase();
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+      if (tags.length) groups.push({ name: g.name, tags });
+    }
+    options = [];
+    for (const g of groups) options.push(...g.tags);
+    active = -1;
     if (!options.length) { hide(); return; }
     if (!listEl) {
       listEl = document.createElement('div');
@@ -138,14 +178,23 @@ function attachSuggest(input, onPick) {
       listEl.addEventListener('mousedown', (e) => e.preventDefault());
       listEl.addEventListener('click', (e) => {
         const item = e.target.closest('[data-suggest]');
-        if (item) {
-          const name = item.dataset.suggest;
-          hide();
-          onPick(name);
-        }
+        if (!item) return;
+        const name = item.dataset.suggest;
+        hide();
+        onPick(name);
       });
     }
-    listEl.innerHTML = options.map((n, i) => `<div class="suggest-item ${i === active ? 'active' : ''}" data-suggest="${escAttr(n)}">${esc(n)}</div>`).join('');
+    let html = '';
+    let index = 0;
+    for (const g of groups) {
+      html += `<div class="suggest-header">—— ${esc(g.name)} ——</div>`;
+      for (const name of g.tags) {
+        html += `<div class="suggest-item${index === active ? ' active' : ''}" data-suggest="${escAttr(name)}">${esc(name)}</div>`;
+        index++;
+      }
+    }
+    listEl.innerHTML = html;
+    listEl.scrollTop = 0;
     listEl.classList.add('open');
     position();
   };
@@ -161,18 +210,20 @@ function attachSuggest(input, onPick) {
     if (!listEl || !listEl.classList.contains('open')) return;
     if (e.key === 'ArrowDown' && options.length) {
       e.preventDefault();
-      active = (active + 1) % options.length;
-      render(input.value);
+      setActive(active < 0 ? 0 : active + 1);
     } else if (e.key === 'ArrowUp' && options.length) {
       e.preventDefault();
-      active = (active - 1 + options.length) % options.length;
-      render(input.value);
-    } else if (e.key === 'Enter' && active >= 0 && options[active]) {
-      e.preventDefault();
-      e.stopPropagation();
-      const name = options[active];
-      hide();
-      onPick(name);
+      setActive(active < 0 ? options.length - 1 : active - 1);
+    } else if (e.key === 'Enter') {
+      if (active >= 0 && options[active]) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        const name = options[active];
+        hide();
+        onPick(name);
+      } else {
+        hide();
+      }
     } else if (e.key === 'Escape' || e.key === 'Tab') {
       hide();
     }
@@ -186,6 +237,7 @@ function attachSuggest(input, onPick) {
     window.visualViewport.addEventListener('resize', ensureVisible);
     window.visualViewport.addEventListener('scroll', schedulePosition);
   }
+  return { hide };
 }
 function parseTagInput(raw) {
   return String(raw || '').split(/[,，]/).map((s) => s.trim()).filter(Boolean);
@@ -242,7 +294,7 @@ function selectFilter(key) {
   if (hadSearch) state.search = null;
   if (!hadSearch && key === state.activeFilter && !had) { closeMobileSidebar(); return; }
   state.activeFilter = key;
-  resetBatchSelection();
+  resetBatchSelection(true);
   closeMobileSidebar();
   renderSidebar();
   reloadGallery();
@@ -252,7 +304,7 @@ function toggleTag(name) {
   if (state.checked.includes(name)) state.checked = state.checked.filter((t) => t !== name);
   else state.checked.push(name);
   state.activeFilter = 'all';
-  resetBatchSelection();
+  resetBatchSelection(true);
   renderSidebar();
   reloadGallery();
 }
@@ -262,7 +314,7 @@ function applyTagFilter(tag) {
   state.search = null;
   if (!state.checked.includes(name)) state.checked.push(name);
   state.activeFilter = 'all';
-  resetBatchSelection();
+  resetBatchSelection(true);
   renderSidebar();
   reloadGallery();
 }

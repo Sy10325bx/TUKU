@@ -59,7 +59,7 @@ function openTagManager(onClose) {
   function renderTags() {
     const cat = currentCat();
     $('#tm-cat-title', body).textContent = cat ? cat.name : '未选择分类';
-    const tags = cat ? qAll('SELECT id, name, is_system, sort_order FROM tags WHERE category_id = ? ORDER BY is_system DESC, sort_order, name', [cat.id]) : [];
+    const tags = cat ? qAll('SELECT id, name, is_system, sort_order FROM tags WHERE category_id = ? AND IFNULL(is_draft, 0) = 0 ORDER BY is_system DESC, sort_order, name', [cat.id]) : [];
     tagsEl.innerHTML = tags.length
       ? tags.map((t) => `<div class="tm-tag${checked.has(t.id) ? ' checked' : ''}">
           <span class="check" data-check="${t.id}">${checked.has(t.id) ? '☑' : '☐'}</span>
@@ -134,7 +134,7 @@ function openTagManager(onClose) {
       runSql('UPDATE tags SET category_id = ?, sort_order = ? WHERE id = ?', [target.id, nextSort(target.id), tag.id]);
       afterMutation();
     } else if (action === 'up' || action === 'down') {
-      const list = qAll('SELECT id, sort_order FROM tags WHERE category_id = ? AND is_system = 0 ORDER BY sort_order, name', [tag.category_id]);
+      const list = qAll('SELECT id, sort_order FROM tags WHERE category_id = ? AND is_system = 0 AND IFNULL(is_draft, 0) = 0 ORDER BY sort_order, name', [tag.category_id]);
       const i = list.findIndex((t) => t.id === tag.id);
       const j = i + (action === 'up' ? -1 : 1);
       if (i < 0 || j < 0 || j >= list.length) { toast('已经到头了'); return; }

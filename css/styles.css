@@ -261,6 +261,12 @@ input[type="range"] { padding: 0; accent-color: var(--accent); }
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .suggest-item:hover, .suggest-item.active { background: var(--sidebar-active); }
+.suggest-header {
+  padding: 8px 10px 4px; color: var(--text-muted); font-size: 11px; line-height: 1.3;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  cursor: default; pointer-events: none; user-select: none;
+}
+.suggest-header:not(:first-child) { border-top: 1px solid var(--border); margin-top: 2px; }
 .face-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; max-width: 280px; }
 .face-btn {
   background: var(--btn); border: 1px solid var(--border); border-radius: 5px;

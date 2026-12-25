@@ -3,6 +3,7 @@
 
 function bindEvents() {
   const on = (sel, evt, fn) => { const el = $(sel); if (el) el.addEventListener(evt, fn); };
+  let batchTagSuggest = null;
   on('#btn-menu', 'click', () => document.body.classList.toggle('sidebar-open'));
   on('#sidebar-backdrop', 'click', closeMobileSidebar);
   on('#btn-import', 'click', openImportModal);
@@ -31,10 +32,14 @@ function bindEvents() {
   on('#batch-tag-stage', 'click', stageBatchTag);
   on('#batch-tag-apply', 'click', applyBatchTags);
   on('#batch-tag-input', 'keydown', (e) => {
-    if (e.key === 'Enter') { e.preventDefault(); stageBatchTag(); }
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      stageBatchTag();
+      if (batchTagSuggest) batchTagSuggest.hide();
+    }
   });
   const batchTagInput = $('#batch-tag-input');
-  if (batchTagInput) attachSuggest(batchTagInput, (name) => { batchTagInput.value = name; stageBatchTag(); });
+  if (batchTagInput) batchTagSuggest = attachSuggest(batchTagInput, (name) => { batchTagInput.value = name; stageBatchTag(); }, { includeDraft: true, includeSystem: false });
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
     const modals = $$('#modal-root .modal-backdrop');
@@ -71,6 +76,7 @@ async function boot() {
     await openIdb();
     SQL = await initSqlJs({ locateFile: (f) => `vendor/${f}` });
     await loadOrCreateDb();
+    discardUnusedDraftTags();
     await loadConfigFromDb();
     applyTheme();
     refreshTagOptions();

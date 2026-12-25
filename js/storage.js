@@ -1,7 +1,7 @@
 /* 涂库网页版 · 数据层（SQLite WASM + IndexedDB） */
 'use strict';
 
-const APP_VERSION = '0.1.0';
+const APP_VERSION = '0.1.1';
 const FACE_TAGS = ['左上', '正上', '右上', '左正', '正面', '右正', '左下', '正下', '右下'];
 const FACTORY_CATEGORIES = [
   ['参考方向', 1, ['人体', '光影', '色彩', '氛围', '构成', '材质', '脸部']],
@@ -136,6 +136,9 @@ async function idbClear(store) {
     tx.oncomplete = resolve;
     tx.onerror = () => reject(tx.error);
   });
+}
+function idbGetAllKeys(store) {
+  return idbReq(idb.transaction(store, 'readonly').objectStore(store).getAllKeys());
 }
 
 /* ---------- SQL helpers ---------- */
@@ -287,18 +290,47 @@ function importedDisplay(filename) {
 }
 function thumbName(filename) { return stemOf(filename) + '.webp'; }
 function sanitizeTitle(title) {
-  return String(title || '').replace(/[<>:"/\\|?*\x00-\x1f]/g, '').trim();
+  let value = String(title || '').replace(/[<>:"/\\|?*\x00-\x1f]/g, '').trim();
+  value = value.replace(/[. ]+$/g, '');
+  const ext = extOf(value).toLowerCase();
+  if (IMAGE_EXTS.has(ext)) value = value.slice(0, -ext.length);
+  return value.replace(/[. ]+$/g, '');
 }
 async function allocateFilename(originalName, when = new Date()) {
   let dt = new Date(when.getTime());
+  const taken = new Set();
+  for (const row of qAll('SELECT filename FROM images')) taken.add(String(row.filename).toLowerCase());
+  for (const store of ['images', 'thumbs', 'thumbs_fit']) {
+    for (const key of await idbGetAllKeys(store)) taken.add(String(key).toLowerCase());
+  }
   for (let i = 0; i < 20000; i++) {
     const fn = `${timestampString(dt)}_${originalName}`;
-    if (!qGet('SELECT 1 AS x FROM images WHERE filename = ?', [fn]) && !(await idbGet('images', fn)) && !(await idbGet('thumbs', thumbName(fn)))) {
+    if (!taken.has(fn.toLowerCase()) && !taken.has(thumbName(fn).toLowerCase())) {
       return fn;
     }
     dt = new Date(dt.getTime() + 1000);
   }
   throw new Error('无法分配文件名');
+}
+async function filenameInUse(filename, { excludeId = null, excludeFilename = null } = {}) {
+  const lower = String(filename).toLowerCase();
+  const excludeLower = excludeFilename ? String(excludeFilename).toLowerCase() : null;
+  const excludeThumbLower = excludeFilename ? thumbName(excludeFilename).toLowerCase() : null;
+  if (qAll('SELECT id, filename FROM images').some((row) => row.id !== excludeId && String(row.filename).toLowerCase() === lower)) return true;
+  for (const key of await idbGetAllKeys('images')) {
+    const k = String(key).toLowerCase();
+    if (k === excludeLower) continue;
+    if (k === lower) return true;
+  }
+  const thumbLower = thumbName(filename).toLowerCase();
+  for (const store of ['thumbs', 'thumbs_fit']) {
+    for (const key of await idbGetAllKeys(store)) {
+      const k = String(key).toLowerCase();
+      if (k === excludeThumbLower) continue;
+      if (k === thumbLower) return true;
+    }
+  }
+  return false;
 }
 
 /* ---------- 查询 ---------- */
@@ -329,6 +361,52 @@ function sidebarTree() {
 }
 function listUsableTagNames() {
   return qAll('SELECT name FROM tags WHERE is_system = 1 OR IFNULL(is_draft, 0) = 0 ORDER BY name').map((r) => r.name);
+}
+function listSuggestTagGroups({ includeDraft = false, includeSystem = false } = {}) {
+  const cats = qAll("SELECT id, name FROM tag_categories ORDER BY CASE name WHEN '面部朝向' THEN 0 WHEN '未分组' THEN 2 ELSE 1 END, sort_order, name");
+  const rows = qAll('SELECT name, is_system, is_draft, category_id, sort_order FROM tags');
+  const byCat = new Map();
+  for (const row of rows) {
+    if (!includeSystem && row.is_system) continue;
+    if (!includeDraft && row.is_draft) continue;
+    if (!byCat.has(row.category_id)) byCat.set(row.category_id, []);
+    byCat.get(row.category_id).push(row);
+  }
+  return cats.map((cat) => {
+    const list = byCat.get(cat.id) || [];
+    const drafts = list.filter((r) => r.is_draft).sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0));
+    const normal = list.filter((r) => !r.is_draft);
+    const tags = [...drafts.map((r) => r.name), ...normal.map((r) => r.name)];
+    return { name: cat.name, tags };
+  })
+    .filter((group) => group.tags.length > 0);
+}
+function createDraftTag(name) {
+  name = String(name || '').trim();
+  if (!name) return null;
+  if (FACE_TAGS.includes(name)) return ensureTag(name);
+  const ex = getTagByName(name);
+  if (ex) {
+    if (ex.is_system) return ex.id;
+    if (ex.is_draft) {
+      const max = qGet('SELECT IFNULL(MAX(sort_order), 0) AS m FROM tags WHERE category_id = ? AND is_draft = 1', [ex.category_id]).m;
+      runSql('UPDATE tags SET sort_order = ? WHERE id = ?', [max - 1, ex.id]);
+      persistDB();
+      return ex.id;
+    }
+    return ex.id;
+  }
+  const cid = ungroupedCategoryId();
+  const maxDraft = qGet('SELECT IFNULL(MIN(sort_order), 0) AS m FROM tags WHERE category_id = ? AND is_draft = 1', [cid]).m;
+  runSql('INSERT INTO tags (name, is_system, is_draft, category_id, sort_order) VALUES (?, 0, 1, ?, ?)', [name, cid, maxDraft - 1]);
+  persistDB();
+  return lastId();
+}
+function discardUnusedDraftTags() {
+  const rows = qAll('SELECT id, name FROM tags WHERE is_draft = 1 AND id NOT IN (SELECT DISTINCT tag_id FROM image_tags)');
+  for (const row of rows) runSql('DELETE FROM tags WHERE id = ?', [row.id]);
+  if (rows.length) persistDB();
+  return rows.length;
 }
 function getTagByName(name) { return qGet('SELECT * FROM tags WHERE name = ?', [name]); }
 function ungroupedCategoryId() {

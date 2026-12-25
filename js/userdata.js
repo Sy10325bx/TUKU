@@ -14,24 +14,49 @@ function downloadBlob(blob, name) {
   setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
 
-async function exportBackup() {
-  if (!confirm('将把当前图库的原图、标签数据库和设置打包为 ZIP。\n图片较多时可能需要一些时间，确定导出吗？')) return;
+async function exportBackup(partsInput = null) {
   const fflate = window.fflate;
   if (!fflate) { alert('ZIP 组件未加载。'); return; }
+  if (!Array.isArray(partsInput)) {
+    const m = openModal({
+      title: '导出用户数据',
+      body: `<div class="info-text">选择要导出的内容（至少选择一项）：</div>
+        <label class="check-row"><input type="checkbox" class="export-part" value="images" checked> 原图</label>
+        <label class="check-row"><input type="checkbox" class="export-part" value="database" checked> 库文件（数据库）</label>
+        <label class="check-row"><input type="checkbox" class="export-part" value="config" checked> 用户设置</label>
+        <div class="modal-actions"><button class="btn" id="export-cancel">取消</button><button class="btn primary" id="export-go">导出</button></div>`,
+    });
+    $('#export-cancel', m.bodyEl).addEventListener('click', m.close);
+    $('#export-go', m.bodyEl).addEventListener('click', () => {
+      const chosen = $$('.export-part', m.bodyEl).filter((el) => el.checked).map((el) => el.value);
+      if (!chosen.length) { alert('至少选择一项导出内容。'); return; }
+      m.close();
+      exportBackup(chosen);
+    });
+    return;
+  }
+  const parts = partsInput.filter((p) => ['images', 'database', 'config'].includes(p));
+  if (!parts.length) { alert('至少选择一项导出内容。'); return; }
   try {
     await flushDB();
+    if (parts.includes('database')) {
+      discardUnusedDraftTags();
+      await flushDB();
+    }
     const manifest = {
       format_version: 1,
       created_at: new Date().toISOString().slice(0, 19),
-      parts: ['images', 'database', 'config'],
+      parts,
     };
     const files = {};
     files['tuku-backup/manifest.json'] = fflate.strToU8(JSON.stringify(manifest, null, 2) + '\n');
-    files['tuku-backup/database.db'] = db.export();
-    files['tuku-backup/config.json'] = fflate.strToU8(JSON.stringify(currentConfigForExport(), null, 2) + '\n');
-    for (const rec of listImages('all')) {
-      const blob = await idbGet('images', rec.filename);
-      if (blob) files[`tuku-backup/images/${rec.filename}`] = new Uint8Array(await blob.arrayBuffer());
+    if (parts.includes('database')) files['tuku-backup/database.db'] = db.export();
+    if (parts.includes('config')) files['tuku-backup/config.json'] = fflate.strToU8(JSON.stringify(currentConfigForExport(), null, 2) + '\n');
+    if (parts.includes('images')) {
+      for (const rec of listImages('all')) {
+        const blob = await idbGet('images', rec.filename);
+        if (blob) files[`tuku-backup/images/${rec.filename}`] = new Uint8Array(await blob.arrayBuffer());
+      }
     }
     const zip = fflate.zipSync(files, { level: 0 });
     downloadBlob(new Blob([zip], { type: 'application/zip' }), `涂库备份_${shortTimestamp(new Date())}.zip`);
@@ -80,16 +105,17 @@ function openImportBackupDialog(file) {
   for (const key of keys) {
     if (key.startsWith(prefix + 'images/')) images.set(key.slice((prefix + 'images/').length), files[key]);
   }
-  if (!dbBytes) { alert('此备份未包含库文件（database.db），无法导入。'); return; }
+  if (!dbBytes && !configBytes && !images.size) { alert('此备份没有可导入的数据。'); return; }
+  const hasDb = !!dbBytes;
   const m = openModal({
     title: '导入用户数据',
     wide: true,
-    body: `<div class="info-text">备份时间：${esc(manifest.created_at || '未知')}<br>包含：${esc(parts.join('、') || '未知')}<br>备份中的原图：${images.size} 个文件</div>
-      <div class="field"><label>重名项目处理</label>
+    body: `<div class="info-text">备份时间：${esc(manifest.created_at || '未知')}<br>包含：${esc(parts.join('、') || '未知')}<br>备份中的原图：${images.size} 个文件${hasDb ? '' : '<br><span class="muted">此备份未包含库文件，只导入包含的内容。</span>'}</div>
+      ${hasDb || images.size ? `<div class="field"><label>重名项目处理</label>
         <label class="row gap"><input type="radio" name="imp-mode" value="merge" checked> 合并，跳过重名项目（沿用本来就有的）</label>
         <label class="row gap"><input type="radio" name="imp-mode" value="keep"> 合并，保留重名项目（都保留，在新导入的后面加上尾标）</label>
         <label class="row gap"><input type="radio" name="imp-mode" value="overwrite"> 覆盖（覆盖同名文件，保留其他所有文件）</label>
-      </div>
+      </div>` : ''}
       <label class="row gap"><input type="checkbox" id="imp-config" ${configBytes ? 'checked' : ''} ${configBytes ? '' : 'disabled'}> 导入用户设置</label>
       <div class="modal-actions"><button class="btn" id="imp-cancel">取消</button><button class="btn primary" id="imp-go">开始导入</button></div>`,
   });
@@ -146,18 +172,17 @@ async function importUniqueFilename(filename) {
   let i = 2;
   while (true) {
     const candidate = `${stem}（${i}）${ext}`;
-    const exists = qGet('SELECT 1 AS x FROM images WHERE filename = ?', [candidate])
-      || await idbGet('images', candidate)
-      || await idbGet('thumbs', thumbName(candidate))
-      || await idbGet('thumbs_fit', thumbName(candidate));
+    const exists = await filenameInUse(candidate);
     if (!exists) return candidate;
     i++;
   }
 }
 
 async function applyBackup(manifest, prefix, files, dbBytes, images, opts) {
-  const backup = new SQL.Database(dbBytes);
+  const hasDb = !!dbBytes;
+  const backup = hasDb ? new SQL.Database(dbBytes) : null;
   const bAll = (sql) => {
+    if (!backup) return [];
     const st = backup.prepare(sql);
     try {
       const out = [];
@@ -170,6 +195,7 @@ async function applyBackup(manifest, prefix, files, dbBytes, images, opts) {
     const backupTags = bAll('SELECT id, name, is_system, is_draft, category_id, sort_order FROM tags');
     const backupImages = bAll('SELECT * FROM images ORDER BY id');
     const backupAssocs = bAll('SELECT image_id, tag_id FROM image_tags');
+    const backupByFilename = new Map(backupImages.map((bi) => [bi.filename, bi]));
     const assocByImage = new Map();
     for (const a of backupAssocs) {
       if (!assocByImage.has(a.image_id)) assocByImage.set(a.image_id, []);
@@ -222,7 +248,11 @@ async function applyBackup(manifest, prefix, files, dbBytes, images, opts) {
           tagsAdded++;
         }
       }
-      for (const bi of backupImages) {
+      const imageEntries = backupImages.length
+        ? backupImages.concat(Array.from(images.keys()).filter((fn) => !backupByFilename.has(fn)).map((filename) => ({ filename })))
+        : Array.from(images.keys()).map((filename) => ({ filename }));
+      for (const bi of imageEntries) {
+        const backupImg = bi.width != null ? bi : (backupByFilename.get(bi.filename) || null);
         const local = qGet('SELECT id FROM images WHERE filename = ?', [bi.filename]);
         let localId = local ? local.id : null;
         const bytes = images.get(bi.filename);
@@ -235,16 +265,24 @@ async function applyBackup(manifest, prefix, files, dbBytes, images, opts) {
           targetFilename = await importUniqueFilename(bi.filename);
           localId = null;
         }
+        let measured = null;
+        if (!hasDb && bytes) {
+          try { measured = await imageSize(new Blob([bytes])); } catch (e) {}
+        }
         if (bytes) {
           if (!localId) {
-            runSql('INSERT INTO images (filename, width, height, description, favorite) VALUES (?, ?, ?, ?, ?)', [targetFilename, bi.width || 0, bi.height || 0, bi.description || '', bi.favorite ? 1 : 0]);
+            const width = (backupImg && backupImg.width) || (measured && measured.width) || 0;
+            const height = (backupImg && backupImg.height) || (measured && measured.height) || 0;
+            runSql('INSERT INTO images (filename, width, height, description, favorite) VALUES (?, ?, ?, ?, ?)', [targetFilename, width, height, (backupImg && backupImg.description) || '', (backupImg && backupImg.favorite) ? 1 : 0]);
             localId = lastId();
             imagesAdded++;
             await idbPut('images', targetFilename, new Blob([bytes]));
             await deleteThumbFiles(targetFilename);
             revokeThumb(targetFilename);
           } else if (opts.imgMode === 'overwrite') {
-            runSql('UPDATE images SET width = ?, height = ?, description = ?, favorite = ? WHERE id = ?', [bi.width || 0, bi.height || 0, bi.description || '', bi.favorite ? 1 : 0, localId]);
+            const width = (backupImg && backupImg.width) || (measured && measured.width) || 0;
+            const height = (backupImg && backupImg.height) || (measured && measured.height) || 0;
+            runSql('UPDATE images SET width = ?, height = ?, description = ?, favorite = ? WHERE id = ?', [width, height, (backupImg && backupImg.description) || '', (backupImg && backupImg.favorite) ? 1 : 0, localId]);
             await idbPut('images', bi.filename, new Blob([bytes]));
             await deleteThumbFiles(bi.filename);
             revokeThumb(bi.filename);
@@ -253,11 +291,12 @@ async function applyBackup(manifest, prefix, files, dbBytes, images, opts) {
             imagesSkipped++;
           }
         } else if (localId && opts.imgMode === 'overwrite') {
-          runSql('UPDATE images SET width = ?, height = ?, description = ?, favorite = ? WHERE id = ?', [bi.width || 0, bi.height || 0, bi.description || '', bi.favorite ? 1 : 0, localId]);
+          runSql('UPDATE images SET width = ?, height = ?, description = ?, favorite = ? WHERE id = ?', [backupImg ? backupImg.width || 0 : 0, backupImg ? backupImg.height || 0 : 0, (backupImg && backupImg.description) || '', (backupImg && backupImg.favorite) ? 1 : 0, localId]);
         } else if (!localId) {
           continue;
         }
-        const backupTagIds = assocByImage.get(bi.id) || [];
+        if (!backupImg) continue;
+        const backupTagIds = assocByImage.get(backupImg.id) || [];
         if (opts.tagMode === 'overwrite') runSql('DELETE FROM image_tags WHERE image_id = ?', [localId]);
         for (const btid of backupTagIds) {
           const localTagId = tagMap.get(btid);
@@ -305,6 +344,6 @@ async function applyBackup(manifest, prefix, files, dbBytes, images, opts) {
     if (config.thumb_quality !== oldQuality) await clearThumbs();
     return `图片：新增 ${imagesAdded}，跳过同名 ${imagesSkipped}，覆盖替换 ${imagesReplaced}\n标签：新分类 ${categoriesAdded}，新标签 ${tagsAdded}\n用户设置：${configUpdated ? '已按备份更新（图片目录保留本地）' : '未导入'}\n\n备份中的原图文件：${images.size} 个`;
   } finally {
-    backup.close();
+    if (backup) backup.close();
   }
 }

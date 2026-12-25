@@ -18,6 +18,7 @@ function openEdit(rec, onChange) {
         <div class="modal-actions"><button id="edit-cancel" class="btn">取消</button><button id="edit-save" class="btn primary">确认保存</button></div>
       </div>
     </div>`,
+    onClose: () => discardUnusedDraftTags(),
   });
   const tagsEl = $('#edit-tags', m.bodyEl);
   const facesEl = $('#edit-faces', m.bodyEl);
@@ -37,11 +38,16 @@ function openEdit(rec, onChange) {
     if (img && url) img.src = url;
   });
   const tagInput = $('#edit-tag-input', m.bodyEl);
+  let tagSuggest = null;
   const addTag = () => {
     for (const name of parseTagInput(tagInput.value)) {
       if (FACE_TAGS.includes(name)) { if (!faces.includes(name)) faces.push(name); }
-      else if (!customTags.includes(name)) customTags.push(name);
+      else {
+        createDraftTag(name);
+        if (!customTags.includes(name)) customTags.push(name);
+      }
     }
+    if (tagSuggest) tagSuggest.hide();
     tagInput.value = '';
     renderTags();
     renderFaces();
@@ -49,7 +55,7 @@ function openEdit(rec, onChange) {
   tagInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') { e.preventDefault(); addTag(); }
   });
-  attachSuggest(tagInput, (name) => { tagInput.value = name; addTag(); });
+  tagSuggest = attachSuggest(tagInput, (name) => { tagInput.value = name; addTag(); }, { includeDraft: true, includeSystem: false });
   $('#edit-cancel', m.bodyEl).addEventListener('click', m.close);
   $('#edit-save', m.bodyEl).addEventListener('click', async () => {
     const title = sanitizeTitle($('#edit-title', m.bodyEl).value);
@@ -60,7 +66,7 @@ function openEdit(rec, onChange) {
       const p = parseStoredFilename(rec.filename);
       const ext = extOf(p ? p.original : rec.filename);
       const candidate = p ? `${p.dateStr}_${p.timeStr}_${title}${ext}` : `${shortTimestamp(new Date())}_${title}${ext}`;
-      if (candidate !== rec.filename && (qGet('SELECT id FROM images WHERE filename = ? AND id <> ?', [candidate, rec.id]) || await idbGet('images', candidate))) {
+      if (candidate !== rec.filename && await filenameInUse(candidate, { excludeId: rec.id, excludeFilename: rec.filename })) {
         alert('修改文件名失败：同名文件已存在。');
         return;
       }
@@ -82,6 +88,13 @@ function openEdit(rec, onChange) {
     }
     runSql('UPDATE images SET description = ? WHERE id = ?', [desc, rec.id]);
     setImageTags(rec.id, [...customTags, ...faces]);
+    {
+      const draftIds = new Set(qAll('SELECT id FROM tags WHERE is_draft = 1').map((r) => r.id));
+      for (const t of qAll('SELECT tag_id FROM image_tags WHERE image_id = ?', [rec.id])) {
+        if (draftIds.has(t.tag_id)) runSql('UPDATE tags SET is_draft = 0 WHERE id = ?', [t.tag_id]);
+      }
+      discardUnusedDraftTags();
+    }
     persistDB();
     refreshTagOptions();
     renderSidebar();

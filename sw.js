@@ -1,30 +1,30 @@
 /* 涂库网页版 · 离线缓存（在线时优先取新版本，离线时回退缓存） */
-const CACHE = 'tuku-web-v25';
+const CACHE = 'tuku-web-v27';
 const SEMANTIC_RUNTIME_CACHE = 'tuku-semantic-runtime-v1';
 const SEMANTIC_MODEL_CACHE = 'tuku-semantic-model-v1';
 const ASSETS = [
   './',
   './index.html',
-  './css/styles.css?v=25',
+  './css/styles.css?v=27',
   './vendor/sql-wasm.js',
   './vendor/sql-wasm.wasm',
   './vendor/fflate.js',
-  './js/storage.js?v=25',
-  './js/theme.js?v=25',
-  './js/widgets.js?v=25',
-  './js/semantic.js?v=25',
-  './js/semantic_search.js?v=25',
-  './js/workers/semantic.worker.js?v=25',
-  './js/app.js?v=25',
-  './js/userdata.js?v=25',
-  './js/pages/gallery.js?v=25',
-  './js/pages/image_manage.js?v=25',
-  './js/pages/detail.js?v=25',
-  './js/pages/edit.js?v=25',
-  './js/pages/import.js?v=25',
-  './js/pages/search.js?v=25',
-  './js/pages/settings.js?v=25',
-  './js/pages/tag_manage.js?v=25',
+  './js/storage.js?v=27',
+  './js/theme.js?v=27',
+  './js/widgets.js?v=27',
+  './js/semantic.js?v=27',
+  './js/semantic_search.js?v=27',
+  './js/workers/semantic.worker.js?v=27',
+  './js/app.js?v=27',
+  './js/userdata.js?v=27',
+  './js/pages/gallery.js?v=27',
+  './js/pages/image_manage.js?v=27',
+  './js/pages/detail.js?v=27',
+  './js/pages/edit.js?v=27',
+  './js/pages/import.js?v=27',
+  './js/pages/search.js?v=27',
+  './js/pages/settings.js?v=27',
+  './js/pages/tag_manage.js?v=27',
 ];
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(ASSETS)).then(() => self.skipWaiting()));

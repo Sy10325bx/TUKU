@@ -15,20 +15,23 @@ function renderBatchBar() {
   }
   renderChips($('#batch-pending'), state.pendingTags, (name) => {
     state.pendingTags = state.pendingTags.filter((t) => t !== name);
+    discardUnusedDraftTags();
     renderBatchBar();
   });
 }
-function resetBatchSelection() {
-  if (state.selectedIds.size || state.pendingTags.length) {
+function resetBatchSelection(keepPending = false) {
+  if (state.selectedIds.size || (!keepPending && state.pendingTags.length)) {
     state.selectedIds.clear();
-    state.pendingTags = [];
+    if (!keepPending) state.pendingTags = [];
     renderBatchBar();
   }
 }
 function enterBatchMode(force) {
+  const wasMode = state.batchMode;
   state.batchMode = typeof force === 'boolean' ? force : !state.batchMode;
   state.selectedIds.clear();
   state.pendingTags = [];
+  if (wasMode && !state.batchMode) discardUnusedDraftTags();
   renderModeBar();
   renderBatchBar();
   renderGallery();
@@ -45,14 +48,23 @@ function stageBatchTag() {
   if (!input) return;
   const names = parseTagInput(input.value);
   if (!names.length) return;
-  for (const n of names) if (!state.pendingTags.includes(n)) state.pendingTags.push(n);
+  for (const n of names) {
+    if (!FACE_TAGS.includes(n)) createDraftTag(n);
+    if (!state.pendingTags.includes(n)) state.pendingTags.push(n);
+  }
   input.value = '';
   renderBatchBar();
 }
 function applyBatchTags() {
   if (!state.selectedIds.size) { toast('请先勾选要添加标签的图片'); return; }
   if (!state.pendingTags.length) { toast('请先输入要添加的标签'); return; }
+  for (const name of state.pendingTags) if (!FACE_TAGS.includes(name)) createDraftTag(name);
   addTagNamesToImages([...state.selectedIds], state.pendingTags);
+  for (const name of state.pendingTags) {
+    const tag = getTagByName(name);
+    if (tag && tag.is_draft) runSql('UPDATE tags SET is_draft = 0 WHERE id = ?', [tag.id]);
+  }
+  discardUnusedDraftTags();
   state.pendingTags = [];
   refreshTagOptions();
   renderSidebar();

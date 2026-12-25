@@ -154,7 +154,7 @@ function semanticWorkerMessage(event) {
   }
 }
 function semanticCreateWorker() {
-  const worker = new Worker(new URL('js/workers/semantic.worker.js?v=25', location.href), { type: 'module' });
+  const worker = new Worker(new URL('js/workers/semantic.worker.js?v=27', location.href), { type: 'module' });
   worker.onmessage = semanticWorkerMessage;
   worker.onerror = (event) => {
     const message = event && event.message ? event.message : '语义运行时加载失败';

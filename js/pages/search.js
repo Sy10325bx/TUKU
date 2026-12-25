@@ -42,16 +42,18 @@ function createSearchController(root, options = {}) {
     selected = selected.filter((t) => t !== name);
     renderTags();
   });
+  let tagSuggest = null;
   const addTag = () => {
     for (const name of parseTagInput(tagInput.value)) {
       if (!usable.has(name)) { toast('只能选用已有标签'); continue; }
       if (!selected.includes(name)) selected.push(name);
     }
+    if (tagSuggest) tagSuggest.hide();
     tagInput.value = '';
     renderTags();
   };
   tagInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addTag(); } });
-  attachSuggest(tagInput, (name) => { tagInput.value = name; addTag(); });
+  tagSuggest = attachSuggest(tagInput, (name) => { tagInput.value = name; addTag(); }, { includeDraft: false, includeSystem: true });
   const showWeight = () => {
     const value = Math.round(Math.min(1, Math.max(0, Number(config.semantic.tagWeight) || 0)) * 100);
     weightInput.value = String(value);
